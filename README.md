@@ -568,6 +568,58 @@ The API has tests that need no root, ZFS or Docker:
 go test ./...
 ```
 
+## CI
+
+Give every pull request its own copy of your database: CI creates a branch, runs migrations and tests on it, and deletes it when the pull request closes. You need the [HTTP API](#http-api) running and reachable by CI (see [Reach the API from outside](#reach-the-api-from-outside) and [Reach branches from outside](#reach-branches-from-outside)).
+
+### GitHub Action
+
+```yaml
+- id: db
+  uses: princerafid01/dbtwin/action@main # better: pin a tag or commit
+  with:
+    api-url: ${{ secrets.DBTWIN_API_URL }}
+    api-token: ${{ secrets.DBTWIN_API_TOKEN }}
+    migrate-command: ./scripts/migrate.sh
+```
+
+| Input             | Default                     | Means                                                                    |
+|-------------------|-----------------------------|--------------------------------------------------------------------------|
+| `api-url`         | (required)                  | Address of your dbtwin API                                               |
+| `api-token`       | (required)                  | `api_token`. Keep it in a GitHub secret                                  |
+| `command`         | `create`                    | `create` (make or reset the branch) or `delete`                         |
+| `branch`          | `pr-<number>`               | Branch name. Outside pull requests: the git branch name                  |
+| `if-exists`       | `reset`                     | What `create` does if the branch exists: `reset` (fresh data, new password) or `fail` |
+| `migrate-command` | none                        | Command to run after `create`                                            |
+| `comment`         | `true`                      | Post the branch details on the pull request                              |
+| `github-token`    | `${{ github.token }}`       | Token for the comment. The job needs `pull-requests: write`              |
+
+After `create`, the step's outputs `host`, `port`, `user` and `password`, and the environment variables `DBTWIN_HOST`, `DBTWIN_PORT`, `DBTWIN_USER` and `DBTWIN_PASSWORD`, are ready for `migrate-command` and every later step.
+
+- The password is hidden in the logs (`***`) and never put in the comment.
+- The pull request gets one comment that is updated on every push, not a new one each time. It says whether the migrations passed.
+- If dbtwin is busy with another branch, the action waits and tries again (up to about 10 minutes).
+- `delete` succeeds if the branch is already gone.
+- Pull requests from forks don't get your secrets, so the action can't run for them.
+
+### Examples
+
+| File                                                         | For                                                   |
+|--------------------------------------------------------------|-------------------------------------------------------|
+| [examples/github-actions.yml](examples/github-actions.yml)   | GitHub: branch per pull request, deleted on close     |
+| [examples/laravel.yml](examples/laravel.yml)                 | GitHub + Laravel: `php artisan migrate` and `test`    |
+| [examples/gitlab-ci.yml](examples/gitlab-ci.yml)             | GitLab: branch per merge request, as an environment   |
+| [examples/azure-pipelines.yml](examples/azure-pipelines.yml) | Azure Pipelines: branch per run, deleted at the end   |
+
+GitLab and Azure call the API with `curl` and `jq`, so they work on any CI the same way.
+
+### SSL
+
+Branches only accept SSL connections, with MySQL's own certificate. Tools must encrypt but not check that certificate against public authorities:
+
+- `mysql`: `--ssl-mode=REQUIRED` (the default for MySQL 8 clients).
+- PHP / Laravel: set `PDO::MYSQL_ATTR_SSL_CA` (turns SSL on) and `PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => false`. Laravel's default `config/database.php` can't do the second one; [examples/laravel.yml](examples/laravel.yml) shows the one-line change.
+
 ## Status
 
 ⚠️ **Early prototype. Not production-ready.**
@@ -578,7 +630,7 @@ go test ./...
 
 ## Roadmap
 
-- **GitHub App**: create a branch when a PR opens, delete it when the PR closes
+- **GitHub App**: like the [GitHub Action](#github-action), but installed once instead of added to each workflow
 - **Production sync**: keep main up to date from the binlog (CDC) instead of full dumps
 - **Migration checks**: run migrations on the branch and report problems on the PR
 - **Scale-to-zero**: stop idle branch containers and start them again on demand

@@ -1,0 +1,50 @@
+# One database branch per pull request, on GitHub Actions.
+# Copy to .github/workflows/dbtwin.yml and add two repository secrets:
+#   DBTWIN_API_URL    e.g. https://dbtwin.example.com
+#   DBTWIN_API_TOKEN  api_token from /etc/dbtwin/config.json
+#
+# Opening or pushing to a pull request makes (or resets) branch pr-<number>,
+# runs migrations and tests against it, and comments the details on the PR.
+# Closing or merging the pull request deletes the branch.
+name: dbtwin
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+  pull-requests: write # for the comment
+
+# one run per pull request at a time, so a delete never races a create
+concurrency:
+  group: dbtwin-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: db
+        uses: princerafid01/dbtwin/action@main # better: pin a tag or commit
+        with:
+          api-url: ${{ secrets.DBTWIN_API_URL }}
+          api-token: ${{ secrets.DBTWIN_API_TOKEN }}
+          # gets DBTWIN_HOST, DBTWIN_PORT, DBTWIN_USER and DBTWIN_PASSWORD
+          migrate-command: ./scripts/migrate.sh
+
+      # later steps get the same DBTWIN_* variables
+      - run: ./scripts/test.sh
+
+  cleanup:
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: princerafid01/dbtwin/action@main
+        with:
+          api-url: ${{ secrets.DBTWIN_API_URL }}
+          api-token: ${{ secrets.DBTWIN_API_TOKEN }}
+          command: delete
