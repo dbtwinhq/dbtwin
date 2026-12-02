@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 // configPath is where dbtwin looks for its optional config file.
@@ -23,7 +25,9 @@ type Config struct {
 	BranchPrefix     string `json:"branch_prefix"`      // branch datasets are BranchPrefix + name
 	ContainerPrefix  string `json:"container_prefix"`   // branch containers are ContainerPrefix + name
 	MySQLImage       string `json:"mysql_image"`        // Docker image for branch containers
-	BindAddress      string `json:"bind_address"`       // address branch ports listen on
+	BindAddress      string `json:"bind_address"`       // address branch ports listen on; 0.0.0.0 = reachable from outside
+	PublicHost       string `json:"public_host"`        // name clients connect to, e.g. db.example.com; empty = bind_address
+	BranchPortRange  string `json:"branch_port_range"`  // e.g. 40000-40100, so a firewall can open only these; empty = any free port
 	BranchMemory     string `json:"branch_memory"`      // memory limit for each branch container, e.g. 512m
 	BranchBufferPool string `json:"branch_buffer_pool"` // InnoDB buffer pool size for each branch, e.g. 128M
 
@@ -108,6 +112,8 @@ func Load() (Config, bool, error) {
 		{"DBTWIN_MASK_SECRET", &cfg.MaskSecret},
 		{"DBTWIN_MYSQL_IMAGE", &cfg.MySQLImage},
 		{"DBTWIN_BIND_ADDRESS", &cfg.BindAddress},
+		{"DBTWIN_PUBLIC_HOST", &cfg.PublicHost},
+		{"DBTWIN_BRANCH_PORT_RANGE", &cfg.BranchPortRange},
 		{"DBTWIN_BRANCH_MEMORY", &cfg.BranchMemory},
 		{"DBTWIN_BRANCH_BUFFER_POOL", &cfg.BranchBufferPool},
 		{"DBTWIN_SOURCE_HOST", &cfg.SourceHost},
@@ -157,7 +163,39 @@ func (c Config) check() error {
 	if len(c.Mask) > 0 && c.MaskSecret == "" {
 		return errors.New(`config has "mask" rules but "mask_secret" is empty`)
 	}
+	// a typo like "40000-4010" should stop dbtwin now, not at the next create
+	if _, _, err := c.PortRange(); err != nil {
+		return err
+	}
 	return nil
+}
+
+// Host is the address clients use to connect to a branch:
+// public_host if it is set, else bind_address.
+func (c Config) Host() string {
+	if c.PublicHost != "" {
+		return c.PublicHost
+	}
+	return c.BindAddress
+}
+
+// PortRange reads branch_port_range, e.g. "40000-40100" gives 40000 and 40100.
+// Both ports are included. An empty setting gives 0, 0: use any free port.
+func (c Config) PortRange() (first, last int, err error) {
+	if c.BranchPortRange == "" {
+		return 0, 0, nil
+	}
+	bad := fmt.Errorf(`config setting "branch_port_range" is %q: use two ports like "40000-40100"`, c.BranchPortRange)
+	a, b, ok := strings.Cut(c.BranchPortRange, "-")
+	if !ok {
+		return 0, 0, bad
+	}
+	first, err1 := strconv.Atoi(strings.TrimSpace(a))
+	last, err2 := strconv.Atoi(strings.TrimSpace(b))
+	if err1 != nil || err2 != nil || first < 1024 || last > 65535 || first > last {
+		return 0, 0, fmt.Errorf("%w, between 1024 and 65535, smallest first", bad)
+	}
+	return first, last, nil
 }
 
 // Print shows the settings in use, as JSON.

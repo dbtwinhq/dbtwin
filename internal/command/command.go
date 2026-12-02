@@ -29,6 +29,23 @@ func Run(name string, args ...string) error {
 	return nil
 }
 
+// RunEnv is like Run, but also hands env (e.g. "MYSQL_ROOT_PASSWORD=...")
+// to the command. Only the command is printed, never env, so secrets
+// passed this way don't show up on screen or in "ps".
+func RunEnv(env []string, name string, args ...string) error {
+	fmt.Println(">", name, args)
+
+	cmd := exec.Command(name, args...)
+	// keep the normal environment (PATH, DOCKER_HOST, ...) and add ours
+	cmd.Env = append(os.Environ(), env...)
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s failed: %v\n%s", name, err, out)
+	}
+	return nil
+}
+
 // Output runs a command and returns what it printed, as clean text.
 // Use this when we need the result (Run() only checks success).
 func Output(name string, args ...string) (string, error) {

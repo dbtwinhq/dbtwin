@@ -26,17 +26,24 @@ type branchJSON struct {
 	Status   string `json:"status"`              // "running" or "not running"
 	Used     string `json:"used,omitempty"`      // disk space, e.g. 1.2M
 	DataFrom string `json:"data_from,omitempty"` // e.g. 2026-11-25T02:57:45+01:00, empty if unknown
+
+	// only in the answer to create and reset: dbtwin doesn't keep the
+	// password, so list and get leave both out
+	User     string `json:"user,omitempty"`     // e.g. "dbtwin"
+	Password string `json:"password,omitempty"` // random, connect with SSL
 }
 
 // toJSON turns the branch package's Info into the API's shape.
 func toJSON(b branch.Info) branchJSON {
 	out := branchJSON{
-		Name:   b.Name,
-		Main:   b.Main,
-		Host:   b.Host,
-		Port:   b.Port,
-		Status: b.Status,
-		Used:   b.Used,
+		Name:     b.Name,
+		Main:     b.Main,
+		Host:     b.Host,
+		Port:     b.Port,
+		Status:   b.Status,
+		Used:     b.Used,
+		User:     b.User,
+		Password: b.Password,
 	}
 	if !b.DataFrom.IsZero() {
 		out.DataFrom = b.DataFrom.Format(time.RFC3339)

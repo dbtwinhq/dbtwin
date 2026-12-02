@@ -111,6 +111,8 @@ Settings are loaded in this order (later wins):
 | `container_prefix`   | `mysql-`          | `DBTWIN_CONTAINER_PREFIX`   |
 | `mysql_image`        | `mysql:8.4`       | `DBTWIN_MYSQL_IMAGE`        |
 | `bind_address`       | `127.0.0.1`       | `DBTWIN_BIND_ADDRESS`       |
+| `public_host`        | (none)            | `DBTWIN_PUBLIC_HOST`        |
+| `branch_port_range`  | (none)            | `DBTWIN_BRANCH_PORT_RANGE`  |
 | `branch_memory`      | `512m`            | `DBTWIN_BRANCH_MEMORY`      |
 | `branch_buffer_pool` | `128M`            | `DBTWIN_BRANCH_BUFFER_POOL` |
 | `source_host`        | (none)            | `DBTWIN_SOURCE_HOST`        |
@@ -134,6 +136,8 @@ Example `/etc/dbtwin/config.json`:
   "mysql_image": "mysql:8.0"
 }
 ```
+
+`bind_address`, `public_host` and `branch_port_range` decide who can reach branches (see [Reach branches from outside](#reach-branches-from-outside)).
 
 `branch_memory` is the Docker memory limit for each branch container (`docker run --memory`). `branch_buffer_pool` is the InnoDB buffer pool size for each branch; keep it well below `branch_memory`. Branch containers also run with the performance schema off to save RAM. These limits apply only to branches, not to your main MySQL container.
 
@@ -346,20 +350,28 @@ If you built from source, use `./dbtwin` instead of `dbtwin`.
 $ sudo dbtwin create pr-42
 > zfs [snapshot tank/mysql-main@pr-42]
 > zfs [clone tank/mysql-main@pr-42 tank/mysql-pr-42]
-> docker [run -d --restart unless-stopped --name mysql-pr-42 -v /tank/mysql-pr-42:/var/lib/mysql -p 127.0.0.1:41235:3306 mysql:8.4]
+> docker [run -d --restart unless-stopped --name mysql-pr-42 -v /tank/mysql-pr-42:/var/lib/mysql -p 127.0.0.1:41235:3306 -e MYSQL_ROOT_PASSWORD ...]
 waiting for MySQL...
 branch pr-42 is ready
   host:     127.0.0.1
   port:     41235
-  user:     root (same users and passwords as main)
-  connect:  mysql -h 127.0.0.1 -P 41235 -u root -p
+  user:     dbtwin
+  password: XW564KRRIDEWMBNJG27UWTQRYS   (shown only now: dbtwin doesn't keep it)
+  connect:  mysql -h 127.0.0.1 -P 41235 -u dbtwin -p --ssl-mode=REQUIRED
 ```
 
-Connect to it like any MySQL server:
+Connect to it like any MySQL server, with the password from above:
 
 ```bash
-mysql -h 127.0.0.1 -P 41235 -u root -p
+mysql -h 127.0.0.1 -P 41235 -u dbtwin -p --ssl-mode=REQUIRED
 ```
+
+Every branch gets its own MySQL user, `dbtwin`, with a new random password:
+
+- It can do anything in your app's databases (e.g. `shop`), but can't see MySQL's own databases like `mysql`, where password hashes are kept.
+- It only logs in over SSL (encrypted). MySQL makes the certificates itself, so there is nothing to set up.
+- The password is shown once, by `create` and `reset`. `list` and the API's `GET` never show it. `reset` gives a new one.
+- `root` still works with main's password. dbtwin uses it to make the `dbtwin` user, so main's container must have `MYSQL_ROOT_PASSWORD` set (the official MySQL image needs it anyway).
 
 ### List branches
 
@@ -463,6 +475,24 @@ The token must never travel over plain HTTP, so use HTTPS. Pick one:
 
 With `api_domain`, the domain must point to this server and port 443 must be open. Certificates are kept in `/var/lib/dbtwin/certs`. If another program already uses port 443, `dbtwin serve` says so and stops; leave `api_domain` empty and use Caddy or nginx instead.
 
+### Reach branches from outside
+
+The API is only half of it: your tests also connect to the branch's MySQL. By default branches listen on `127.0.0.1`, so only this machine can connect. That's enough if CI runs here (for example a self-hosted GitHub runner). If CI runs somewhere else (for example GitHub's own runners), set:
+
+```json
+{
+  "bind_address": "0.0.0.0",
+  "public_host": "db.example.com",
+  "branch_port_range": "40000-40100"
+}
+```
+
+- `bind_address` `0.0.0.0` lets other machines connect to branch ports.
+- `public_host` is the name they connect to. `create`, `list` and the API show it instead of `0.0.0.0`, which nobody can connect to. Empty means `bind_address`.
+- `branch_port_range` keeps branch ports in a small range, so your firewall only opens those ports (e.g. `ufw allow 40000:40100/tcp`). Both ports are included. If all are taken, `create` says so. Empty means any free port.
+
+Branches reached this way are protected by their own user and password, and SSL (see [Create a branch](#create-a-branch)).
+
 ### Routes
 
 Every `/v1` request needs the header `Authorization: Bearer <token>`.
@@ -480,8 +510,10 @@ Create a branch:
 
 ```console
 $ curl -s -H "Authorization: Bearer $TOKEN" -d '{"name":"pr-42"}' http://127.0.0.1:8080/v1/branches
-{"name":"pr-42","main":false,"host":"127.0.0.1","port":41235,"status":"running","data_from":"2026-11-25T02:57:45+01:00"}
+{"name":"pr-42","main":false,"host":"127.0.0.1","port":41235,"status":"running","data_from":"2026-11-25T02:57:45+01:00","user":"dbtwin","password":"XW564KRRIDEWMBNJG27UWTQRYS"}
 ```
+
+`user` and `password` are only in the answer to create and reset. Keep the password from this answer: no other route shows it.
 
 List branches:
 
@@ -497,7 +529,7 @@ curl -s -X POST   -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/bra
 curl -s -X DELETE -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/branches/pr-42
 ```
 
-A create or reset can take a while (MySQL has to start). If the client gives up or disconnects, the work still finishes; ask again with `GET /v1/branches/{name}`.
+A create or reset can take a while (MySQL has to start), so give the request at least 2 minutes. If the client gives up or disconnects, the work still finishes, but the password in the answer is lost: call reset to get a new one.
 
 ### Errors
 
