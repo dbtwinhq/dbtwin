@@ -3,6 +3,7 @@
 package branch
 
 import (
+	"crypto/rand" // secure random, for passwords
 	"fmt"
 	"net"
 	"os"
@@ -27,11 +28,28 @@ const (
 type Info struct {
 	Name     string    // e.g. "pr-1", or "main"
 	Main     bool      // true for the main database
-	Host     string    // address MySQL listens on, e.g. 127.0.0.1
+	Host     string    // address to connect to, e.g. 127.0.0.1 or public_host
 	Port     int       // MySQL port, 0 if not running
 	DataFrom time.Time // when the data was copied from the source, zero if unknown
 	Used     string    // disk space as zfs shows it, e.g. 1.2M
 	Status   string    // Running or NotRunning
+
+	// the branch's own MySQL login, set only by Create and Reset.
+	// the password is never saved anywhere, so List and Get can't show it.
+	User     string // always BranchUser
+	Password string // random, new on every create and reset
+}
+
+// BranchUser is the MySQL user dbtwin makes in every branch.
+// Each branch is its own MySQL server, so the same name is fine:
+// only the password differs.
+const BranchUser = "dbtwin"
+
+// newPassword makes a random password for a branch user.
+// rand.Text gives 26 letters and digits (like "K7QW2M...") from a secure
+// random source, too many to ever guess.
+func newPassword() string {
+	return rand.Text()
 }
 
 // freePort asks the operating system for an unused port on addr.
@@ -44,6 +62,24 @@ func freePort(addr string) (int, error) {
 	}
 	defer l.Close() // release the port when this function ends
 	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// pickPort finds a free port for a new branch: the first free one in
+// branch_port_range, or any free port if no range is set.
+func pickPort(cfg config.Config) (int, error) {
+	first, last, err := cfg.PortRange()
+	if err != nil {
+		return 0, err
+	}
+	if first == 0 {
+		return freePort(cfg.BindAddress)
+	}
+	for port := first; port <= last; port++ {
+		if portFree(cfg.BindAddress, port) {
+			return port, nil
+		}
+	}
+	return 0, fmt.Errorf("no free port in branch_port_range %s: all %d are in use. Delete a branch or make the range bigger", cfg.BranchPortRange, last-first+1)
 }
 
 // portFree reports whether port is unused on addr.
@@ -114,6 +150,14 @@ func create(cfg config.Config, branch string, port int) (info Info, err error) {
 		return Info{}, err
 	}
 
+	// main's root password: the branch gets it too, so dbtwin can log in
+	// to the branch and make its user (step 7). Read it now, before
+	// anything is made, so a missing password needs no cleanup.
+	rootPassword, err := docker.RootPassword(cfg.MainContainer)
+	if err != nil {
+		return Info{}, err
+	}
+
 	// step 1: snapshot the main database, copying main's data date onto it,
 	// so this branch keeps its own date when main is refreshed later
 	date, err := zfs.LocalProperty(cfg.MainDataset, zfs.DataFrom)
@@ -158,7 +202,7 @@ func create(cfg config.Config, branch string, port int) (info Info, err error) {
 		port = 0
 	}
 	if port == 0 {
-		port, err = freePort(cfg.BindAddress)
+		port, err = pickPort(cfg)
 		if err != nil {
 			return Info{}, err
 		}
@@ -167,7 +211,7 @@ func create(cfg config.Config, branch string, port int) (info Info, err error) {
 	hostPort := net.JoinHostPort(cfg.BindAddress, strconv.Itoa(port))
 
 	// step 5: start MySQL on the clone, using that port
-	if err := docker.RunMySQL(container, dir, hostPort, cfg.MySQLImage, cfg.BranchMemory, cfg.BranchBufferPool); err != nil {
+	if err := docker.RunMySQL(container, dir, hostPort, cfg.MySQLImage, cfg.BranchMemory, cfg.BranchBufferPool, rootPassword); err != nil {
 		return Info{}, err
 	}
 
@@ -177,8 +221,28 @@ func create(cfg config.Config, branch string, port int) (info Info, err error) {
 		return Info{}, err
 	}
 
-	// tell the caller how to connect
-	return Info{Name: branch, Host: cfg.BindAddress, Port: port, DataFrom: parseDate(date), Status: Running}, nil
+	// step 7: make the branch's own MySQL user, with a new random password
+	// and access to the app databases only (e.g. shop, not mysql).
+	// if this fails, returning the error runs the cleanup above.
+	dbs, err := docker.AppDatabases(container)
+	if err != nil {
+		return Info{}, err
+	}
+	password := newPassword()
+	if err := docker.CreateUser(container, BranchUser, password, dbs); err != nil {
+		return Info{}, err
+	}
+
+	// tell the caller how to connect: public_host if set, since 0.0.0.0 can't be dialed
+	return Info{
+		Name:     branch,
+		Host:     cfg.Host(),
+		Port:     port,
+		DataFrom: parseDate(date),
+		Status:   Running,
+		User:     BranchUser,
+		Password: password,
+	}, nil
 }
 
 // Delete removes a branch in the safe order:
@@ -277,6 +341,10 @@ func List(cfg config.Config) ([]Info, error) {
 		// ask Docker which port this branch's MySQL uses
 		info := Info{Name: branch, Used: d.Used, DataFrom: parseDate(date)}
 		info.Host, info.Port, info.Status = address(cfg.ContainerPrefix + branch)
+		// Docker says e.g. 0.0.0.0, which nobody can connect to; show public_host instead
+		if info.Status == Running {
+			info.Host = cfg.Host()
+		}
 		infos = append(infos, info)
 	}
 	return infos, nil

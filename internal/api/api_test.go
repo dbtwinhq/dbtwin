@@ -222,6 +222,38 @@ func TestCreate(t *testing.T) {
 	}
 }
 
+func TestPasswordOnlyOnCreateAndReset(t *testing.T) {
+	// the fake gives the same Info to every call; the real code only sets
+	// User and Password on create and reset, so mimic that here
+	withLogin := branch.Info{Name: "pr-42", Status: branch.Running, User: "dbtwin", Password: "SECRET123"}
+	noLogin := branch.Info{Name: "pr-42", Status: branch.Running}
+
+	tests := []struct {
+		name, method, path, body string
+		info                     branch.Info
+		wantPassword             bool
+	}{
+		{"create", "POST", "/v1/branches", `{"name":"pr-42"}`, withLogin, true},
+		{"reset", "POST", "/v1/branches/pr-42/reset", "", withLogin, true},
+		{"get", "GET", "/v1/branches/pr-42", "", noLogin, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := send(t, &fakeService{info: tt.info}, tt.method, tt.path, tt.body, true)
+			body := rec.Body.String()
+			hasUser := strings.Contains(body, `"user":"dbtwin"`)
+			hasPassword := strings.Contains(body, `"password":"SECRET123"`)
+			if hasUser != tt.wantPassword || hasPassword != tt.wantPassword {
+				t.Errorf("user in answer = %v, password in answer = %v, want %v\n%s", hasUser, hasPassword, tt.wantPassword, body)
+			}
+			// an empty password must be left out, not sent as "password":""
+			if !tt.wantPassword && strings.Contains(body, `"password"`) {
+				t.Errorf("answer has a password field: %s", body)
+			}
+		})
+	}
+}
+
 func TestCreateBadBody(t *testing.T) {
 	tests := []struct {
 		name string

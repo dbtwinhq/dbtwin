@@ -1,0 +1,71 @@
+name: dbtwin database branch
+description: Create, reset or delete a MySQL database branch on your dbtwin server, e.g. one per pull request.
+author: princerafid01
+branding:
+  icon: database
+  color: blue
+
+inputs:
+  api-url:
+    description: Address of your dbtwin API, e.g. https://dbtwin.example.com
+    required: true
+  api-token:
+    description: The API token (api_token in /etc/dbtwin/config.json). Keep it in a GitHub secret.
+    required: true
+  command:
+    description: "create (make or refresh the branch) or delete"
+    required: false
+    default: create
+  branch:
+    description: Branch name. Default is pr-<number> for pull requests, else the git branch name.
+    required: false
+    default: ""
+  if-exists:
+    description: "What create does if the branch is already there: reset (fresh data, new password) or fail"
+    required: false
+    default: reset
+  migrate-command:
+    description: 'Command to run after create, e.g. "php artisan migrate --force". It gets DBTWIN_HOST, DBTWIN_PORT, DBTWIN_USER and DBTWIN_PASSWORD.'
+    required: false
+    default: ""
+  comment:
+    description: "true to post the branch details as a comment on the pull request (updated, not repeated)"
+    required: false
+    default: "true"
+  github-token:
+    description: 'Token used to post the comment. Needs "pull-requests: write".'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  branch:
+    description: The branch name
+    value: ${{ steps.dbtwin.outputs.branch }}
+  host:
+    description: Host to connect to
+    value: ${{ steps.dbtwin.outputs.host }}
+  port:
+    description: MySQL port
+    value: ${{ steps.dbtwin.outputs.port }}
+  user:
+    description: MySQL user
+    value: ${{ steps.dbtwin.outputs.user }}
+  password:
+    description: MySQL password (hidden in logs). Connect with SSL.
+    value: ${{ steps.dbtwin.outputs.password }}
+
+runs:
+  using: composite
+  steps:
+    - id: dbtwin
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/dbtwin.sh"
+      env:
+        INPUT_API_URL: ${{ inputs.api-url }}
+        INPUT_API_TOKEN: ${{ inputs.api-token }}
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_IF_EXISTS: ${{ inputs.if-exists }}
+        INPUT_MIGRATE_COMMAND: ${{ inputs.migrate-command }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}

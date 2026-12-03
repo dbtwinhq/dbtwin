@@ -1,0 +1,73 @@
+# Laravel: migrations and tests on a database branch per pull request.
+# Copy to .github/workflows/dbtwin.yml and add two repository secrets:
+#   DBTWIN_API_URL    e.g. https://dbtwin.example.com
+#   DBTWIN_API_TOKEN  api_token from /etc/dbtwin/config.json
+#
+# Branches only accept SSL, and MySQL's certificate isn't from a public
+# authority, so Laravel must encrypt without checking it. In
+# config/database.php, change the mysql connection's "options" to:
+#
+#   'options' => extension_loaded('pdo_mysql') ? array_filter([
+#       PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+#   ]) + (env('DB_SSL_NO_VERIFY') ? [PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => false] : []) : [],
+#
+# Without DB_SSL_NO_VERIFY (on your laptop, in production) nothing changes.
+# If phpunit.xml sets DB_CONNECTION to sqlite, remove that line so tests use the branch.
+name: dbtwin
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+  pull-requests: write # for the comment
+
+concurrency:
+  group: dbtwin-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    env:
+      DB_CONNECTION: mysql
+      DB_DATABASE: shop # your database name on main
+      MYSQL_ATTR_SSL_CA: /etc/ssl/certs/ca-certificates.crt # turns SSL on
+      DB_SSL_NO_VERIFY: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+
+      - run: composer install --no-interaction --prefer-dist
+      - run: cp .env.example .env && php artisan key:generate
+
+      - id: db
+        uses: princerafid01/dbtwin/action@main # better: pin a tag or commit
+        with:
+          api-url: ${{ secrets.DBTWIN_API_URL }}
+          api-token: ${{ secrets.DBTWIN_API_TOKEN }}
+
+      # point Laravel at the branch (the password stays hidden in the log)
+      - run: |
+          echo "DB_HOST=$DBTWIN_HOST" >>"$GITHUB_ENV"
+          echo "DB_PORT=$DBTWIN_PORT" >>"$GITHUB_ENV"
+          echo "DB_USERNAME=$DBTWIN_USER" >>"$GITHUB_ENV"
+          echo "DB_PASSWORD=$DBTWIN_PASSWORD" >>"$GITHUB_ENV"
+
+      - run: php artisan migrate --force
+      - run: php artisan test
+
+  cleanup:
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: princerafid01/dbtwin/action@main
+        with:
+          api-url: ${{ secrets.DBTWIN_API_URL }}
+          api-token: ${{ secrets.DBTWIN_API_TOKEN }}
+          command: delete

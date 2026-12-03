@@ -1,0 +1,75 @@
+# A database branch for each pull request run, on Azure Pipelines.
+# Copy to azure-pipelines.yml, and add two pipeline variables (Edit > Variables):
+#   DBTWIN_API_URL    e.g. https://dbtwin.example.com
+#   DBTWIN_API_TOKEN  api_token from /etc/dbtwin/config.json ("Keep this value secret")
+#
+# Azure has no "pull request closed" trigger, so the branch is made at the
+# start of the run and deleted at the end, even when tests fail.
+
+trigger: none
+pr:
+  branches:
+    include: ["*"]
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - bash: |
+      set -euo pipefail
+      # pr-<number> for pull requests, run-<id> for other runs
+      BRANCH=${SYSTEM_PULLREQUEST_PULLREQUESTID:+pr-$SYSTEM_PULLREQUEST_PULLREQUESTID}
+      BRANCH=${BRANCH:-run-$BUILD_BUILDID}
+      # dbtwin METHOD PATH [JSON]: calls the dbtwin API, waiting while it's busy.
+      # Sets $status; the answer is in dbtwin.json. The token goes through
+      # stdin, so it isn't on the command line.
+      dbtwin() {
+        for try in $(seq 60); do
+          status=$(printf 'Authorization: Bearer %s' "$DBTWIN_API_TOKEN" |
+            curl -sS -H @- -o dbtwin.json -w '%{http_code}' --max-time 180 -X "$1" \
+              ${3:+-H "Content-Type: application/json" --data "$3"} \
+              "${DBTWIN_API_URL%/}$2") || status=000
+          grep -q '"code":"busy"' dbtwin.json 2>/dev/null || return 0
+          echo "dbtwin is busy, trying again in 10s"
+          sleep 10
+        done
+      }
+      # make the branch; if it's already there (an earlier run), reset it
+      dbtwin POST /v1/branches "{\"name\":\"$BRANCH\"}"
+      if [ "$status" = 409 ]; then dbtwin POST "/v1/branches/$BRANCH/reset"; fi
+      if [ "$status" != 201 ] && [ "$status" != 200 ]; then
+        echo "##vso[task.logissue type=error]dbtwin failed (HTTP $status): $(cat dbtwin.json)"
+        exit 1
+      fi
+      # hand the details to later steps; issecret hides the password in logs
+      echo "##vso[task.setvariable variable=DBTWIN_PASSWORD;issecret=true]$(jq -r .password dbtwin.json)"
+      echo "##vso[task.setvariable variable=DBTWIN_HOST]$(jq -r .host dbtwin.json)"
+      echo "##vso[task.setvariable variable=DBTWIN_PORT]$(jq -r .port dbtwin.json)"
+      echo "##vso[task.setvariable variable=DBTWIN_USER]$(jq -r .user dbtwin.json)"
+      rm dbtwin.json # it holds the password
+      echo "branch $BRANCH is ready"
+    displayName: Create database branch
+    env:
+      DBTWIN_API_TOKEN: $(DBTWIN_API_TOKEN) # secrets must be passed in by hand
+
+  # your migrations and tests; secret variables also must be passed in by hand
+  - bash: ./scripts/migrate.sh && ./scripts/test.sh
+    displayName: Migrate and test
+    env:
+      DBTWIN_PASSWORD: $(DBTWIN_PASSWORD)
+
+  - bash: |
+      BRANCH=${SYSTEM_PULLREQUEST_PULLREQUESTID:+pr-$SYSTEM_PULLREQUEST_PULLREQUESTID}
+      BRANCH=${BRANCH:-run-$BUILD_BUILDID}
+      for try in $(seq 30); do
+        status=$(printf 'Authorization: Bearer %s' "$DBTWIN_API_TOKEN" |
+          curl -sS -H @- -o /dev/null -w '%{http_code}' --max-time 180 -X DELETE \
+            "${DBTWIN_API_URL%/}/v1/branches/$BRANCH") || status=000
+        [ "$status" = 409 ] || break # 409 here means busy
+        sleep 10
+      done
+      echo "delete $BRANCH: HTTP $status" # 200 deleted, 404 already gone
+    displayName: Delete database branch
+    condition: always()
+    env:
+      DBTWIN_API_TOKEN: $(DBTWIN_API_TOKEN)

@@ -14,8 +14,10 @@ func printReady(b branch.Info) {
 	fmt.Printf("branch %s is ready\n", b.Name)
 	fmt.Printf("  host:     %s\n", b.Host)
 	fmt.Printf("  port:     %d\n", b.Port)
-	fmt.Printf("  user:     root (same users and passwords as main)\n")
-	fmt.Printf("  connect:  mysql -h %s -P %d -u root -p\n", b.Host, b.Port)
+	fmt.Printf("  user:     %s\n", b.User)
+	fmt.Printf("  password: %s   (shown only now: dbtwin doesn't keep it)\n", b.Password)
+	// the user only logs in over SSL, so the command asks for it
+	fmt.Printf("  connect:  mysql -h %s -P %d -u %s -p --ssl-mode=REQUIRED\n", b.Host, b.Port, b.User)
 }
 
 // printList prints main and every branch with its disk usage, port and data date.
