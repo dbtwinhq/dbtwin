@@ -22,11 +22,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/princerafid01/dbtwin/internal/config"
-	"github.com/princerafid01/dbtwin/internal/docker"
-	"github.com/princerafid01/dbtwin/internal/mask"
-	"github.com/princerafid01/dbtwin/internal/source"
-	"github.com/princerafid01/dbtwin/internal/zfs"
+	"github.com/dbtwinhq/dbtwin/internal/config"
+	"github.com/dbtwinhq/dbtwin/internal/docker"
+	"github.com/dbtwinhq/dbtwin/internal/mask"
+	"github.com/dbtwinhq/dbtwin/internal/source"
+	"github.com/dbtwinhq/dbtwin/internal/zfs"
 )
 
 // progress passes data through unchanged and prints how much has gone by.

@@ -1,6 +1,6 @@
 name: dbtwin database branch
 description: Create, reset or delete a MySQL database branch on your dbtwin server, e.g. one per pull request.
-author: princerafid01
+author: dbtwinhq
 branding:
   icon: database
   color: blue

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/princerafid01/dbtwin/internal/branch"
+	"github.com/dbtwinhq/dbtwin/internal/branch"
 )
 
 // printReady tells the user how to connect to a new or reset branch.

@@ -47,7 +47,7 @@ jobs:
       - run: cp .env.example .env && php artisan key:generate
 
       - id: db
-        uses: princerafid01/dbtwin/action@main # better: pin a tag or commit
+        uses: dbtwinhq/dbtwin/action@main # better: pin a tag or commit
         with:
           api-url: ${{ secrets.DBTWIN_API_URL }}
           api-token: ${{ secrets.DBTWIN_API_TOKEN }}
@@ -66,7 +66,7 @@ jobs:
     if: github.event.action == 'closed'
     runs-on: ubuntu-latest
     steps:
-      - uses: princerafid01/dbtwin/action@main
+      - uses: dbtwinhq/dbtwin/action@main
         with:
           api-url: ${{ secrets.DBTWIN_API_URL }}
           api-token: ${{ secrets.DBTWIN_API_TOKEN }}

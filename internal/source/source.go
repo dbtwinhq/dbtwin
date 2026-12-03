@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/princerafid01/dbtwin/internal/command"
-	"github.com/princerafid01/dbtwin/internal/config"
+	"github.com/dbtwinhq/dbtwin/internal/command"
+	"github.com/dbtwinhq/dbtwin/internal/config"
 )
 
 // Database is one source database and how big it is.

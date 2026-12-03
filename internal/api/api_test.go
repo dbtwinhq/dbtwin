@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/princerafid01/dbtwin/internal/branch"
-	"github.com/princerafid01/dbtwin/internal/check"
-	"github.com/princerafid01/dbtwin/internal/lock"
+	"github.com/dbtwinhq/dbtwin/internal/branch"
+	"github.com/dbtwinhq/dbtwin/internal/check"
+	"github.com/dbtwinhq/dbtwin/internal/lock"
 )
 
 // These tests use a fake BranchService, so they need no root, zfs or docker

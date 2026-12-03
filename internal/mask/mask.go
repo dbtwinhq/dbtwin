@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/princerafid01/dbtwin/internal/config"
-	"github.com/princerafid01/dbtwin/internal/docker"
+	"github.com/dbtwinhq/dbtwin/internal/config"
+	"github.com/dbtwinhq/dbtwin/internal/docker"
 )
 
 // Run masks every table in the rules, with one UPDATE per table.

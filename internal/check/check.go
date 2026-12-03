@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/princerafid01/dbtwin/internal/command"
+	"github.com/dbtwinhq/dbtwin/internal/command"
 )
 
 // ErrNotReady means a startup check failed: root, zfs, docker or main is missing.

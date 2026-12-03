@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
-	"github.com/princerafid01/dbtwin/internal/config"
+	"github.com/dbtwinhq/dbtwin/internal/config"
 )
 
 // Run starts the API with the real branch code and serves until it fails

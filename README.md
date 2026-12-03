@@ -75,7 +75,7 @@ Keep `MYSQL_ROOT_PASSWORD` the same as root's real password: `dbtwin refresh` lo
 **3. Install dbtwin:**
 
 ```bash
-go install github.com/princerafid01/dbtwin@latest
+go install github.com/dbtwinhq/dbtwin@latest
 ```
 
 This puts the binary in `$(go env GOPATH)/bin`. `sudo` usually doesn't search that directory, so copy it somewhere it does:
@@ -87,7 +87,7 @@ sudo cp "$(go env GOPATH)/bin/dbtwin" /usr/local/bin/
 Or build from source:
 
 ```bash
-git clone https://github.com/princerafid01/dbtwin.git
+git clone https://github.com/dbtwinhq/dbtwin.git
 cd dbtwin
 go build -o dbtwin
 ```
@@ -576,7 +576,7 @@ Give every pull request its own copy of your database: CI creates a branch, runs
 
 ```yaml
 - id: db
-  uses: princerafid01/dbtwin/action@main # better: pin a tag or commit
+  uses: dbtwinhq/dbtwin/action@main # better: pin a tag or commit
   with:
     api-url: ${{ secrets.DBTWIN_API_URL }}
     api-token: ${{ secrets.DBTWIN_API_TOKEN }}
