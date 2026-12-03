@@ -1,10 +1,10 @@
 package api
 
 import (
-	"github.com/princerafid01/dbtwin/internal/branch"
-	"github.com/princerafid01/dbtwin/internal/check"
-	"github.com/princerafid01/dbtwin/internal/config"
-	"github.com/princerafid01/dbtwin/internal/lock"
+	"github.com/dbtwinhq/dbtwin/internal/branch"
+	"github.com/dbtwinhq/dbtwin/internal/check"
+	"github.com/dbtwinhq/dbtwin/internal/config"
+	"github.com/dbtwinhq/dbtwin/internal/lock"
 )
 
 // BranchService is all the branch work the API needs.

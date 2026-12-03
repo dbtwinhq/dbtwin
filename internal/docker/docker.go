@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/princerafid01/dbtwin/internal/command"
+	"github.com/dbtwinhq/dbtwin/internal/command"
 )
 
 // RunMySQL starts a MySQL container on a data folder,

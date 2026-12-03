@@ -1,4 +1,4 @@
-module github.com/princerafid01/dbtwin
+module github.com/dbtwinhq/dbtwin
 
 go 1.26.0
 

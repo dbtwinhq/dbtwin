@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/princerafid01/dbtwin/internal/api"
-	"github.com/princerafid01/dbtwin/internal/branch"
-	"github.com/princerafid01/dbtwin/internal/check"
-	"github.com/princerafid01/dbtwin/internal/config"
-	"github.com/princerafid01/dbtwin/internal/lock"
-	"github.com/princerafid01/dbtwin/internal/refresh"
-	"github.com/princerafid01/dbtwin/internal/source"
+	"github.com/dbtwinhq/dbtwin/internal/api"
+	"github.com/dbtwinhq/dbtwin/internal/branch"
+	"github.com/dbtwinhq/dbtwin/internal/check"
+	"github.com/dbtwinhq/dbtwin/internal/config"
+	"github.com/dbtwinhq/dbtwin/internal/lock"
+	"github.com/dbtwinhq/dbtwin/internal/refresh"
+	"github.com/dbtwinhq/dbtwin/internal/source"
 )
 
 // version is the dbtwin version. It is "dev" for local builds and is set

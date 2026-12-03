@@ -8,8 +8,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/princerafid01/dbtwin/internal/config"
-	"github.com/princerafid01/dbtwin/internal/source"
+	"github.com/dbtwinhq/dbtwin/internal/config"
+	"github.com/dbtwinhq/dbtwin/internal/source"
 )
 
 // connectUsage is shown when the "dbtwin connect" flags are wrong.

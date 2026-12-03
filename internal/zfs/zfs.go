@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/princerafid01/dbtwin/internal/command"
+	"github.com/dbtwinhq/dbtwin/internal/command"
 )
 
 // Snapshot makes a read-only snapshot, e.g. tank/mysql-main@pr-1.

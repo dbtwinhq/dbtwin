@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/princerafid01/dbtwin/internal/branch"
-	"github.com/princerafid01/dbtwin/internal/check"
-	"github.com/princerafid01/dbtwin/internal/lock"
+	"github.com/dbtwinhq/dbtwin/internal/branch"
+	"github.com/dbtwinhq/dbtwin/internal/check"
+	"github.com/dbtwinhq/dbtwin/internal/lock"
 )
 
 // handlers answers the /v1 routes, using svc for the branch work.
