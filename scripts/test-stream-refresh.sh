@@ -4,7 +4,7 @@
 # It starts a fake production MySQL with private test values, runs the real
 # "dbtwin refresh" into main, and checks that:
 #   1. the copy is right: same rows, masked columns masked, other columns equal,
-#      triggers created but not fired during the load
+#      triggers created but not fired during the load, events created disabled
 #   2. no private value is anywhere on main's disk: every file in main's
 #      dataset (data files, redo and undo logs, binlog) is searched for it
 #   3. a mask rule that makes two rows the same (error 1062) fails the refresh
@@ -147,6 +147,7 @@ DELIMITER //
 CREATE TRIGGER customers_ai AFTER INSERT ON customers FOR EACH ROW
 BEGIN INSERT INTO audit VALUES ('new customer'); INSERT INTO audit VALUES ('second; statement'); END//
 DELIMITER ;
+CREATE EVENT nightly ON SCHEDULE EVERY 1 DAY DO SET @x = 1;
 INSERT INTO customers (email, name) VALUES ('fourth.$TOKEN@gmail.com', 'Fourth $TOKEN');
 SET SESSION cte_max_recursion_depth = 10000;
 INSERT INTO big WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3500)
@@ -213,6 +214,9 @@ pass "unmasked columns are equal (text with quotes and emoji, '' vs NULL, zero d
 [ "$(main_sql "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = '$TEST_DB'")" = 1 ] \
 	|| fail "the trigger was not created in main"
 pass "trigger created, and it did not fire during the load (audit has the same rows)"
+[ "$(main_sql "SELECT STATUS FROM information_schema.EVENTS WHERE EVENT_SCHEMA = '$TEST_DB' AND EVENT_NAME = 'nightly'")" = DISABLED ] \
+	|| fail "the event is not in main, or it is not disabled"
+pass "event created in main, disabled"
 
 # TEST 2: no private value on main's disk
 step "test 2: searching main's disk for $TOKEN"

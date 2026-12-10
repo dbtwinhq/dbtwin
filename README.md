@@ -260,7 +260,7 @@ Existing branches don't change. They keep the data they were created with. Branc
 
 `source_mode` picks one of two ways:
 
-- **`stream`** (the default): dbtwin reads the rows from the source itself, masks each row in memory, and only then writes it into main, in batches of `batch_size` rows (one `INSERT` each, at most about 4 MB). Real private values are never written to main, so they can't stay behind in its data files, redo and undo logs or binlog. Tables are created first, then the rows go in, then views, triggers, procedures, functions and events. A trigger never fires on copied rows. The copy is kept out of main's binlog.
+- **`stream`** (the default): dbtwin reads the rows from the source itself, masks each row in memory, and only then writes it into main, in batches of `batch_size` rows (one `INSERT` each, at most about 4 MB). Real private values are never written to main, so they can't stay behind in its data files, redo and undo logs or binlog. Tables are created first, then the rows go in, then views, triggers, procedures, functions and events. A trigger never fires on copied rows. Events are copied **disabled**, so a production job (a cleanup, emails, reports) never runs on main or its branches; turn one on with `ALTER EVENT name ENABLE`. The copy is kept out of main's binlog.
 - **`dump`**: the older way. `mysqldump` is loaded into main as it is, then the mask rules overwrite the private columns with `UPDATE`. The real values were written first, so copies of them can stay in main's redo and undo logs and binlog. Use it only if `stream` has a problem with your data.
 
 `source_tls` is for `stream`: `preferred` (the default: TLS if the source offers it), `true` (TLS required, certificate checked), `skip-verify` (TLS required, certificate not checked) or `false` (no TLS).
@@ -283,7 +283,6 @@ Existing branches don't change. They keep the data they were created with. Branc
 - **The source user needs** `SELECT`, `SHOW VIEW`, `TRIGGER`, `EVENT` and `SHOW_ROUTINE` (MySQL 8.0.20 and later) on the source databases. dbtwin copies tables, views, triggers, events, stored procedures and functions. It doesn't need `PROCESS` or `RELOAD`.
 - **`DEFINER` is removed** from views, triggers, procedures, functions and events, because the source's users usually don't exist in main. In main they belong to root.
 - Sources with GTID turned on (for example Amazon RDS) work.
-- In `stream` mode, one row can be at most about 32 MB (main's default `max_allowed_packet` is 64 MB, and values are sent as hex).
 
 ### Refresh every night
 
@@ -360,6 +359,13 @@ main now has a fresh copy of: shop
 - **Error messages hide row values.** If MySQL quotes a value in an error, dbtwin replaces it with `(hidden)`.
 - **Short columns:** `email` needs room for 28 characters and `hash` for 16. For shorter columns, use `null` or `fixed:<text>`. `hash` and `email` are for text columns; use `null` or `fixed:<text>` for number and date columns.
 - **The source is never changed.** In `stream` mode, masking runs in dbtwin's memory, between the source and main. In `dump` mode it runs on main after the copy, and rewrites each masked table once more, so very large masked tables take longer.
+
+### Known limitations
+
+- **Row size (`stream` mode):** one row can be at most about 32 MB. Values are sent as hex, which doubles their size, and main's default `max_allowed_packet` is 64 MB. Use `dump` mode for tables with bigger rows.
+- **Views across databases:** a view that reads from a view in another database is created only if that database comes first in `source_databases`. Otherwise the refresh fails and main is rolled back. Put that database first.
+- **Hidden values in errors:** dbtwin hides row values in the MySQL error messages it knows (duplicate key, wrong value, SQL syntax). A rare other error could still show part of a value.
+- **Events in `dump` mode** are copied as they are, not disabled.
 
 ## Usage
 

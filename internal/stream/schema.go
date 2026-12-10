@@ -286,6 +286,14 @@ func createLater(w *mainWriter, s *dbSchema) error {
 		if err := w.execBlock(l.create); err != nil {
 			return err
 		}
+		// events are copied but switched off: a production job (cleanup,
+		// emails, reports) must not run on main or on its branches.
+		// Turn one on again with: ALTER EVENT name ENABLE
+		if l.kind == "event" {
+			if err := w.exec("ALTER EVENT " + ident(l.name) + " DISABLE"); err != nil {
+				return err
+			}
+		}
 	}
 	// back to the load settings, for anything sent after this
 	for _, q := range mainSetup {
