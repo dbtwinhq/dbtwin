@@ -99,7 +99,7 @@ dbtwin works with no configuration. To change a setting, use a config file, envi
 Settings are loaded in this order (later wins):
 
 1. Built-in defaults
-2. The config file `/etc/dbtwin/config.json`, if it exists
+2. The config file `/etc/dbtwin/config.json`, if it exists (`DBTWIN_CONFIG` can point to another file)
 3. Environment variables
 
 | Setting              | Default           | Environment variable        |
@@ -120,6 +120,9 @@ Settings are loaded in this order (later wins):
 | `source_user`        | (none)            | `DBTWIN_SOURCE_USER`        |
 | `source_password`    | (none)            | `DBTWIN_SOURCE_PASSWORD`    |
 | `source_databases`   | (none)            | `DBTWIN_SOURCE_DATABASES`   |
+| `source_mode`        | `stream`          | `DBTWIN_SOURCE_MODE`        |
+| `source_tls`         | `preferred`       | `DBTWIN_SOURCE_TLS`         |
+| `batch_size`         | `1000`            | (config file only)          |
 | `mask_secret`        | (none)            | `DBTWIN_MASK_SECRET`        |
 | `mask`               | (none)            | (config file only)          |
 | `api_address`        | `127.0.0.1:8080`  | `DBTWIN_API_ADDRESS`        |
@@ -142,6 +145,8 @@ Example `/etc/dbtwin/config.json`:
 `branch_memory` is the Docker memory limit for each branch container (`docker run --memory`). `branch_buffer_pool` is the InnoDB buffer pool size for each branch; keep it well below `branch_memory`. Branch containers also run with the performance schema off to save RAM. These limits apply only to branches, not to your main MySQL container.
 
 The `source_*` settings describe the MySQL server that dbtwin copies from. They may stay empty until you use it. The easiest way to set them is `dbtwin connect` (see [Connect your database](#connect-your-database)). `source_databases` is a comma-separated list, e.g. `"shop,blog"`. `dbtwin config` shows `source_password` as `***`.
+
+`source_mode`, `source_tls` and `batch_size` decide how `dbtwin refresh` copies the source (see [How the copy works](#how-the-copy-works)).
 
 `main_container` is the name of your main MySQL container. Only `dbtwin refresh` uses it.
 
@@ -232,7 +237,11 @@ shop                         812.4
 blog                          35.0
 > zfs [snapshot tank/mysql-main@before-refresh]
 dropping the old copies in main: shop, blog
-copied 790 MB
+shop: 24 tables, 6 views/triggers/routines/events
+blog: 9 tables, 0 views/triggers/routines/events
+copied shop.customers: 120412 rows
+copied shop.orders: 2004381 rows
+...
 > zfs [destroy tank/mysql-main@before-refresh]
 main now has a fresh copy of: shop, blog
 ```
@@ -242,16 +251,26 @@ What it does:
 1. **Checks** the source connection, the main container, the root login to main and the free disk space. If a check fails, nothing is changed.
 2. **Takes a backup**: the snapshot `main@before-refresh`.
 3. **Drops** each source database in main, so tables that were removed on the source don't stay behind. Other databases in main are not touched.
-4. **Copies** the data with `mysqldump`, streamed straight into main's `mysql`. Nothing is written to a file on disk.
-5. **Masks** private data, if you set up [mask rules](#mask-private-data).
-6. **Deletes the backup** when the copy is complete.
+4. **Copies** the tables and rows, and masks private data on the way if you set up [mask rules](#mask-private-data). Nothing is written to a file on disk.
+5. **Deletes the backup** when the copy is complete.
 
 Existing branches don't change. They keep the data they were created with. Branches created after the refresh get the new data.
 
+### How the copy works
+
+`source_mode` picks one of two ways:
+
+- **`stream`** (the default): dbtwin reads the rows from the source itself, masks each row in memory, and only then writes it into main, in batches of `batch_size` rows (one `INSERT` each, at most about 4 MB). Real private values are never written to main, so they can't stay behind in its data files, redo and undo logs or binlog. Tables are created first, then the rows go in, then views, triggers, procedures, functions and events. A trigger never fires on copied rows. The copy is kept out of main's binlog.
+- **`dump`**: the older way. `mysqldump` is loaded into main as it is, then the mask rules overwrite the private columns with `UPDATE`. The real values were written first, so copies of them can stay in main's redo and undo logs and binlog. Use it only if `stream` has a problem with your data.
+
+`source_tls` is for `stream`: `preferred` (the default: TLS if the source offers it), `true` (TLS required, certificate checked), `skip-verify` (TLS required, certificate not checked) or `false` (no TLS).
+
+**Run refresh against a read replica if you can.** The copy reads every row of every table, which adds load to the server it reads. A replica keeps that load away from production. Point `source_host` at the replica. Nothing else changes.
+
 ### Safety
 
-- **Production is only read.** `mysqldump` runs with `--single-transaction`, so InnoDB tables are copied consistently and without locks. MyISAM tables are not protected by this and can be copied in an inconsistent state.
-- **A failed refresh is undone.** If any step after the backup fails, dbtwin stops main's container, rolls main back to the backup with `zfs rollback`, and starts it again. Main is then exactly as it was before the refresh. This covers a failed dump or load, and a dump that stopped before its last line (`-- Dump completed`).
+- **Production is only read.** The copy runs in one consistent, read-only snapshot (`mysqldump --single-transaction` in `dump` mode), so InnoDB tables are copied consistently and without locks, and dbtwin can't change the source. MyISAM tables are not protected by this and can be copied in an inconsistent state.
+- **A failed refresh is undone.** If any step after the backup fails, dbtwin stops main's container, rolls main back to the backup with `zfs rollback`, and starts it again. Main is then exactly as it was before the refresh. This covers a failed copy or load, a failed mask rule, and (in `dump` mode) a dump that stopped before its last line (`-- Dump completed`).
 - **Ctrl+C is safe.** It stops the copy and rolls main back. Don't press it again while the rollback runs.
 - **One command at a time.** While a refresh runs, `create`, `delete` and a second `refresh` stop with "another dbtwin command is running".
 - **After a crash** (power loss, `kill -9`), the backup snapshot stays behind and main may be half-loaded. The next refresh stops and shows the commands to roll main back by hand.
@@ -261,8 +280,10 @@ Existing branches don't change. They keep the data they were created with. Branc
 - **The main container must be running**, with its data in `main_dataset`. dbtwin checks both.
 - **Root's password in main must match `MYSQL_ROOT_PASSWORD`.** dbtwin logs in to main with the container's own `MYSQL_ROOT_PASSWORD`, so it never needs the password itself. MySQL reads that variable only when the container is first set up. If root's password was changed later, the login fails: recreate the container with the current password.
 - **Free disk space at least the size of the source databases.** The old data stays in the backup until the copy is complete. dbtwin checks this before it starts. The source size is a careful guess: compression usually makes the copy smaller.
-- **The source user needs** `SELECT`, `SHOW VIEW`, `TRIGGER`, `EVENT` and `SHOW_ROUTINE` (MySQL 8.0.20 and later) on the source databases. dbtwin dumps tables, views, triggers, events, stored procedures and functions. It doesn't need `PROCESS` or `RELOAD`.
-- Sources with GTID turned on (for example Amazon RDS) work: the dump leaves out the GTID line.
+- **The source user needs** `SELECT`, `SHOW VIEW`, `TRIGGER`, `EVENT` and `SHOW_ROUTINE` (MySQL 8.0.20 and later) on the source databases. dbtwin copies tables, views, triggers, events, stored procedures and functions. It doesn't need `PROCESS` or `RELOAD`.
+- **`DEFINER` is removed** from views, triggers, procedures, functions and events, because the source's users usually don't exist in main. In main they belong to root.
+- Sources with GTID turned on (for example Amazon RDS) work.
+- In `stream` mode, one row can be at most about 32 MB (main's default `max_allowed_packet` is 64 MB, and values are sent as hex).
 
 ### Refresh every night
 
@@ -301,7 +322,7 @@ If main's `DATA FROM` is older than last night, the refresh failed. The log says
 
 ### Mask private data
 
-Refresh can hide private data, such as emails, names and phone numbers, so it never stays in main or in any branch. Add rules to `/etc/dbtwin/config.json`:
+Refresh can hide private data, such as emails, names and phone numbers, so it never stays in main or in any branch. In `stream` mode (the default) the real values never even reach main's disk. Add rules to `/etc/dbtwin/config.json`:
 
 ```json
 {
@@ -327,18 +348,18 @@ Columns without a rule are copied as they are.
 ```console
 $ sudo dbtwin refresh
 ...
-copied 790 MB
-masking shop.customers
-masking shop.orders
+copied shop.customers: 120412 rows
+copied shop.orders: 2004381 rows
 main now has a fresh copy of: shop
 ```
 
 - **The same value always gets the same fake value.** `ayesha@gmail.com` becomes the same fake email in every table (with the same rule) and on every refresh, so joins between tables still match. The fake values are made from the real ones and `mask_secret`: without the secret, nobody can work back to the real data.
 - **Keep `mask_secret` secret, and don't change it.** A new secret gives every row a new fake value. You can also set it with `DBTWIN_MASK_SECRET` instead of the file.
-- **A mistake stops the refresh.** An unknown rule or a table not written as `database.table` stops refresh before anything changes. A column that doesn't exist, or a fake value that doesn't fit its column, stops it after the copy, and main is rolled back. Main never keeps unmasked data.
+- **A mistake stops the refresh.** An unknown rule or a table not written as `database.table` stops refresh before anything changes. A table or column that doesn't exist on the source (a typo like `emial`), or a generated column, stops it before any row is copied, and main is rolled back. Main never keeps unmasked data.
+- **Unique columns need `hash` or `email`.** `fixed:<text>` gives every row the same value, so on a unique column the second row is refused. Refresh then stops with a message naming the table, the key and its rules, and main is rolled back.
+- **Error messages hide row values.** If MySQL quotes a value in an error, dbtwin replaces it with `(hidden)`.
 - **Short columns:** `email` needs room for 28 characters and `hash` for 16. For shorter columns, use `null` or `fixed:<text>`. `hash` and `email` are for text columns; use `null` or `fixed:<text>` for number and date columns.
-- **The source is never changed.** Masking runs on main, after the copy.
-- Masking rewrites each masked table once more after the copy, so very large masked tables make refresh take longer.
+- **The source is never changed.** In `stream` mode, masking runs in dbtwin's memory, between the source and main. In `dump` mode it runs on main after the copy, and rewrites each masked table once more, so very large masked tables take longer.
 
 ## Usage
 
@@ -562,10 +583,16 @@ The API writes one line per request, without the token:
 
 ### Tests
 
-The API has tests that need no root, ZFS or Docker:
+The unit tests need no root, ZFS or Docker:
 
 ```bash
 go test ./...
+```
+
+The refresh test runs a real `dbtwin refresh` in `stream` mode from a fake production (a MySQL container on port 3309) into main. It fails if a private test value is in any file of main's dataset (data files, redo, undo, binlog), and checks that a mask collision rolls main back. It only adds the database `dbtwin_test_stream`, briefly stops main's container, and leaves main as it was:
+
+```bash
+sudo scripts/test-stream-refresh.sh
 ```
 
 ## CI
@@ -625,7 +652,7 @@ Branches only accept SSL connections, with MySQL's own certificate. Tools must e
 ⚠️ **Early prototype. Not production-ready.**
 
 - The snapshot is taken while main MySQL is running, so each branch starts from a crash-consistent copy that InnoDB recovers on startup.
-- `dbtwin refresh` copies everything each time with a full dump. Large databases take a while.
+- `dbtwin refresh` copies everything each time. Large databases take a while.
 - Expect breaking changes.
 
 ## Roadmap

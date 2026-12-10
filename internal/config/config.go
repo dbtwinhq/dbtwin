@@ -14,7 +14,13 @@ import (
 )
 
 // configPath is where dbtwin looks for its optional config file.
-const configPath = "/etc/dbtwin/config.json"
+// DBTWIN_CONFIG can point somewhere else, e.g. a test config.
+var configPath = func() string {
+	if p := os.Getenv("DBTWIN_CONFIG"); p != "" {
+		return p
+	}
+	return "/etc/dbtwin/config.json"
+}()
 
 // Config holds every setting dbtwin needs.
 // The json tags are the key names used in the config file.
@@ -38,6 +44,15 @@ type Config struct {
 	SourceUser      string `json:"source_user"`      // MySQL user to read the source with
 	SourcePassword  string `json:"source_password"`  // password for SourceUser, never printed
 	SourceDatabases string `json:"source_databases"` // comma-separated list, e.g. "shop,blog"
+	// how refresh copies the source:
+	// "stream" reads rows and masks them before they reach main;
+	// "dump" loads mysqldump as it is and masks afterwards
+	SourceMode string `json:"source_mode"`
+	// TLS to the source in stream mode: "preferred" (use it if the server
+	// offers it), "true" (required, certificate checked), "skip-verify"
+	// (required, certificate not checked) or "false" (never)
+	SourceTLS string `json:"source_tls"`
+	BatchSize int    `json:"batch_size"` // rows per INSERT in stream mode
 
 	// masking of private data after each refresh (see the mask package).
 	// no rules means no masking.
@@ -67,6 +82,9 @@ func defaultConfig() Config {
 		BranchMemory:     "512m",
 		BranchBufferPool: "128M",
 		SourcePort:       "3306",
+		SourceMode:       "stream",
+		SourceTLS:        "preferred",
+		BatchSize:        1000,
 		APIAddress:       "127.0.0.1:8080",
 	}
 }
@@ -121,6 +139,8 @@ func Load() (Config, bool, error) {
 		{"DBTWIN_SOURCE_USER", &cfg.SourceUser},
 		{"DBTWIN_SOURCE_PASSWORD", &cfg.SourcePassword},
 		{"DBTWIN_SOURCE_DATABASES", &cfg.SourceDatabases},
+		{"DBTWIN_SOURCE_MODE", &cfg.SourceMode},
+		{"DBTWIN_SOURCE_TLS", &cfg.SourceTLS},
 		{"DBTWIN_API_ADDRESS", &cfg.APIAddress},
 		{"DBTWIN_API_TOKEN", &cfg.APIToken},
 		{"DBTWIN_API_DOMAIN", &cfg.APIDomain},
@@ -162,6 +182,18 @@ func (c Config) check() error {
 	// without a secret, anyone could rebuild the fake values from the real ones
 	if len(c.Mask) > 0 && c.MaskSecret == "" {
 		return errors.New(`config has "mask" rules but "mask_secret" is empty`)
+	}
+	// a typo here should stop dbtwin now, not half-way through a refresh
+	if c.SourceMode != "stream" && c.SourceMode != "dump" {
+		return fmt.Errorf(`config setting "source_mode" is %q: use "stream" or "dump"`, c.SourceMode)
+	}
+	switch c.SourceTLS {
+	case "preferred", "true", "skip-verify", "false":
+	default:
+		return fmt.Errorf(`config setting "source_tls" is %q: use "preferred", "true", "skip-verify" or "false"`, c.SourceTLS)
+	}
+	if c.BatchSize < 1 || c.BatchSize > 10000 {
+		return fmt.Errorf(`config setting "batch_size" is %d: use a number from 1 to 10000`, c.BatchSize)
 	}
 	// a typo like "40000-4010" should stop dbtwin now, not at the next create
 	if _, _, err := c.PortRange(); err != nil {
