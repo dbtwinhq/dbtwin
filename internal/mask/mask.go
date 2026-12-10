@@ -3,6 +3,8 @@
 package mask
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -96,6 +98,36 @@ func ruleSQL(col, rule string) (string, error) {
 		return quote(strings.TrimPrefix(rule, "fixed:")), nil
 	}
 	return "", fmt.Errorf("unknown rule %q (use hash, email, null or fixed:<text>)", rule)
+}
+
+// Apply masks one value in Go, for source_mode "stream". It gives exactly
+// what ruleSQL gives in MySQL, so a value is masked the same in both modes:
+//
+//	hash:    the first 16 hex characters of SHA-256(secret + value)
+//	email:   the same, plus "@example.com"
+//	null:    NULL
+//	fixed:x: x
+//
+// nil means NULL, in and out. Like MySQL's CONCAT, hash and email keep a
+// NULL as NULL. The rule must have passed Check.
+func Apply(rule, secret string, value []byte) []byte {
+	switch {
+	case rule == "null":
+		return nil
+	case strings.HasPrefix(rule, "fixed:"):
+		return []byte(strings.TrimPrefix(rule, "fixed:"))
+	case value == nil:
+		return nil
+	}
+
+	h := sha256.New()
+	h.Write([]byte(secret))
+	h.Write(value)
+	out := hex.EncodeToString(h.Sum(nil))[:16]
+	if rule == "email" {
+		out += "@example.com"
+	}
+	return []byte(out)
 }
 
 func quote(s string) string {

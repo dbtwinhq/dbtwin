@@ -26,6 +26,7 @@ import (
 	"github.com/dbtwinhq/dbtwin/internal/docker"
 	"github.com/dbtwinhq/dbtwin/internal/mask"
 	"github.com/dbtwinhq/dbtwin/internal/source"
+	"github.com/dbtwinhq/dbtwin/internal/stream"
 	"github.com/dbtwinhq/dbtwin/internal/zfs"
 )
 
@@ -136,19 +137,13 @@ func Run(cfg config.Config) (err error) {
 	if err := stopped(); err != nil {
 		return err
 	}
-	// the data matches the source as it was when the dump starts
-	// (--single-transaction), so this is the data's date
+	// the data matches the source as it was when the copy starts
+	// (one consistent snapshot), so this is the data's date
 	started := time.Now()
-	if err := dumpAndLoad(ctx, cfg); err != nil {
+	if err := copyData(ctx, cfg); err != nil {
 		return err
 	}
 	if err := stopped(); err != nil {
-		return err
-	}
-	// hide private data (emails, names...) before main is marked good.
-	// if masking fails, the rollback throws the unmasked data away,
-	// so main never keeps real private data
-	if err := mask.Run(cfg); err != nil {
 		return err
 	}
 	// from here on the new data is good; Ctrl+C no longer undoes it
@@ -163,6 +158,31 @@ func Run(cfg config.Config) (err error) {
 	}
 	fmt.Printf("main now has a fresh copy of: %s\n", strings.Join(source.Databases(cfg), ", "))
 	return nil
+}
+
+// copyData loads the source databases into main, the way source_mode says.
+//
+// stream: rows are read from the source, masked in memory and only then
+// inserted, so real private data never reaches main's disk.
+//
+// dump: mysqldump is loaded as it is, then mask.Run overwrites the private
+// columns. The real values were written first, so they can stay behind in
+// MySQL's redo/undo logs and binlog.
+func copyData(ctx context.Context, cfg config.Config) error {
+	if cfg.SourceMode == "stream" {
+		return stream.Run(ctx, cfg)
+	}
+
+	if err := dumpAndLoad(ctx, cfg); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return errStopped
+	}
+	// hide private data (emails, names...) before main is marked good.
+	// if masking fails, the rollback throws the unmasked data away,
+	// so main never keeps real private data
+	return mask.Run(cfg)
 }
 
 // checkMain makes sure refresh will load into the right MySQL:
