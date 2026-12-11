@@ -125,6 +125,7 @@ Settings are loaded in this order (later wins):
 | `batch_size`         | `1000`            | (config file only)          |
 | `mask_secret`        | (none)            | `DBTWIN_MASK_SECRET`        |
 | `mask`               | (none)            | (config file only)          |
+| `strict_masking`     | `false`           | (config file only)          |
 | `api_address`        | `127.0.0.1:8080`  | `DBTWIN_API_ADDRESS`        |
 | `api_token`          | (none)            | `DBTWIN_API_TOKEN`          |
 | `api_domain`         | (none)            | `DBTWIN_API_DOMAIN`         |
@@ -150,7 +151,7 @@ The `source_*` settings describe the MySQL server that dbtwin copies from. They 
 
 `main_container` is the name of your main MySQL container. Only `dbtwin refresh` uses it.
 
-`mask` and `mask_secret` hide private data during `dbtwin refresh` (see [Mask private data](#mask-private-data)). `dbtwin config` shows `mask_secret` as `***`.
+`mask`, `mask_secret` and `strict_masking` hide private data during `dbtwin refresh` (see [Mask private data](#mask-private-data)). `dbtwin config` shows `mask_secret` as `***`.
 
 `api_address`, `api_token` and `api_domain` are for `dbtwin serve` (see [HTTP API](#http-api)). `dbtwin config` shows `api_token` as `***`.
 
@@ -341,8 +342,26 @@ Each key in `mask` is `database.table`. Inside it, each column gets one rule:
 | `hash`         | 16 random-looking characters                    | `575ad1bb23d81c14`                       |
 | `null`         | empty (`NULL`)                                  | `NULL`                                   |
 | `fixed:<text>` | the same text in every row                      | `fixed:hidden` gives `hidden`            |
+| `keep`         | the real value, unchanged (not private)         | `Blue T-shirt` stays `Blue T-shirt`      |
 
 Columns without a rule are copied as they are.
+
+#### Forgotten columns
+
+Before it copies anything, refresh looks at every column of the source tables. If a column's name looks private (a word like `email`, `phone`, `mobile`, `name`, `address`, `street`, `password`, `token`, `secret`, `ssn`, `passport`, `dob`, `birth`, `card`, `iban` or `ip`) and it has no rule, refresh warns about it:
+
+```console
+$ sudo dbtwin refresh
+warning: 2 columns look private but have no mask rule:
+  shop.customers.phone
+  shop.products.name
+Mask them, or give them the rule "keep" if they are not private.
+```
+
+Whole words count: `billing_email`, `firstName` and `IPAddress` match, `zip` and `shipping` don't. The warning lists 10 columns; `dbtwin refresh --verbose` lists them all.
+
+- **A column that isn't private** (like a product's `name`) gets the rule `keep`: it's copied as it is, and the warning stops. The decision is then written in the config, where the team can see it.
+- **`"strict_masking": true`** turns the warning into a stop: refresh refuses to start, and changes nothing, until every such column has a rule. A column someone adds to production later, and forgets to mask, can then never be copied.
 
 ```console
 $ sudo dbtwin refresh
