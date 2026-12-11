@@ -49,7 +49,10 @@ func copyTable(ctx context.Context, cfg config.Config, r *sourceReader, w *mainW
 	colRules := make([]string, len(cols))
 	names := make([]string, len(cols))
 	for i, c := range cols {
-		colRules[i] = rules[strings.ToLower(c.name)]
+		// "keep" is like no rule: the value is copied as it is
+		if r := rules[strings.ToLower(c.name)]; r != "keep" {
+			colRules[i] = r
+		}
 		names[i] = ident(c.name)
 	}
 

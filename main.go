@@ -20,7 +20,7 @@ var version = "dev"
 // main reads the command and calls the right function.
 // Usage: dbtwin create <name> | dbtwin delete <name> | dbtwin reset <name> | dbtwin list |
 // dbtwin connect --host <host> --user <user> --databases <databases> |
-// dbtwin connect --test | dbtwin refresh | dbtwin serve | dbtwin config | dbtwin version
+// dbtwin connect --test | dbtwin refresh [--verbose] | dbtwin serve | dbtwin config | dbtwin version
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Println("usage: dbtwin <create|delete|reset|list|refresh|connect|serve|config|version> [name]")
@@ -39,9 +39,18 @@ func main() {
 	// "unknown command" or the usage line, not a startup check error
 	name := ""                   // not "branch", which is the package name
 	var connectArgs connectFlags // the --host, --port... values, only used by "connect"
+	verbose := false             // refresh --verbose: list every column that looks private
 
 	switch command {
-	case "list", "config", "refresh", "serve":
+	case "list", "config", "serve":
+	case "refresh":
+		for _, arg := range os.Args[2:] {
+			if arg != "--verbose" {
+				fmt.Println("usage: dbtwin refresh [--verbose]")
+				os.Exit(1)
+			}
+			verbose = true
+		}
 	case "create", "delete", "reset":
 		if len(os.Args) < 3 {
 			fmt.Println("usage: dbtwin", command, "<name>")
@@ -109,7 +118,7 @@ func main() {
 			printReady(info)
 		}
 	case "refresh":
-		err = refresh.Run(cfg)
+		err = refresh.Run(cfg, verbose)
 	case "serve":
 		// runs until stopped; each change takes the lock itself
 		err = api.Run(cfg)
