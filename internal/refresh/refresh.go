@@ -66,7 +66,7 @@ func safetyName(cfg config.Config) string {
 var errStopped = errors.New("refresh was stopped (Ctrl+C)")
 
 // Run copies the source databases into main.
-func Run(cfg config.Config) (err error) {
+func Run(cfg config.Config, verbose bool) (err error) {
 	// BEFORE STARTING
 	// these checks change nothing, so a problem stops us with nothing to undo
 
@@ -85,6 +85,11 @@ func Run(cfg config.Config) (err error) {
 	}
 	// the mask rules must make sense, or we'd find out only after the load
 	if err := mask.Check(cfg); err != nil {
+		return err
+	}
+	// columns that look private but have no mask rule: a warning, or a
+	// stop with strict_masking, before anything changes
+	if err := checkForgotten(cfg, verbose); err != nil {
 		return err
 	}
 
@@ -183,6 +188,46 @@ func copyData(ctx context.Context, cfg config.Config) error {
 	// if masking fails, the rollback throws the unmasked data away,
 	// so main never keeps real private data
 	return mask.Run(cfg)
+}
+
+// shownForgotten is how many forgotten columns are listed without --verbose.
+const shownForgotten = 10
+
+// checkForgotten looks for source columns whose name looks private (email,
+// phone, address...) but that have no mask rule, so their real values
+// would be copied. It warns about them, or stops if strict_masking is on.
+func checkForgotten(cfg config.Config, verbose bool) error {
+	cols, err := stream.SourceColumns(context.Background(), cfg)
+	if err != nil {
+		return err
+	}
+	forgotten := mask.Forgotten(cfg.Mask, cols)
+	if len(forgotten) == 0 {
+		return nil
+	}
+
+	// e.g. 12 columns look private but have no mask rule:
+	//   shop.users.phone
+	//   ...
+	//   and 2 more (see them all with: dbtwin refresh --verbose)
+	msg := fmt.Sprintf("%d columns look private but have no mask rule:\n", len(forgotten))
+	show := forgotten
+	if !verbose && len(show) > shownForgotten {
+		show = show[:shownForgotten]
+	}
+	for _, c := range show {
+		msg += "  " + c + "\n"
+	}
+	if len(show) < len(forgotten) {
+		msg += fmt.Sprintf("  and %d more (see them all with: dbtwin refresh --verbose)\n", len(forgotten)-len(show))
+	}
+	msg += `Mask them, or give them the rule "keep" if they are not private.`
+
+	if cfg.StrictMasking {
+		return fmt.Errorf("can't refresh, strict_masking is on and %s", msg)
+	}
+	fmt.Println("warning:", msg)
+	return nil
 }
 
 // checkMain makes sure refresh will load into the right MySQL:

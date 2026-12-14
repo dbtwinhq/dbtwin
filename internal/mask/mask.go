@@ -34,6 +34,9 @@ func Run(cfg config.Config) error {
 		if err != nil {
 			return err
 		}
+		if sql == "" {
+			continue // only "keep" rules
+		}
 
 		if err := docker.RootSQLStdin(cfg.MainContainer, "SET @k = "+quote(cfg.MaskSecret)+"; "+sql); err != nil {
 			return fmt.Errorf("masking %s failed: %v", table, err)
@@ -75,11 +78,18 @@ func tableSQL(table string, columns map[string]string) (string, error) {
 	var sets []string
 
 	for _, col := range cols {
+		// "keep": checked by someone, not private, copied as it is
+		if columns[col] == "keep" {
+			continue
+		}
 		value, err := ruleSQL(col, columns[col])
 		if err != nil {
 			return "", fmt.Errorf("mask rule %s.%s: %v", table, col, err)
 		}
 		sets = append(sets, ident(col)+" = "+value)
+	}
+	if len(sets) == 0 {
+		return "", nil // only "keep" rules: nothing to change
 	}
 	return "UPDATE " + ident(db) + "." + ident(name) + " SET " + strings.Join(sets, ", "), nil
 }
@@ -97,7 +107,7 @@ func ruleSQL(col, rule string) (string, error) {
 	case strings.HasPrefix(rule, "fixed:"):
 		return quote(strings.TrimPrefix(rule, "fixed:")), nil
 	}
-	return "", fmt.Errorf("unknown rule %q (use hash, email, null or fixed:<text>)", rule)
+	return "", fmt.Errorf("unknown rule %q (use hash, email, null, fixed:<text> or keep)", rule)
 }
 
 // Apply masks one value in Go, for source_mode "stream". It gives exactly
@@ -107,11 +117,14 @@ func ruleSQL(col, rule string) (string, error) {
 //	email:   the same, plus "@example.com"
 //	null:    NULL
 //	fixed:x: x
+//	keep:    the value as it is
 //
 // nil means NULL, in and out. Like MySQL's CONCAT, hash and email keep a
 // NULL as NULL. The rule must have passed Check.
 func Apply(rule, secret string, value []byte) []byte {
 	switch {
+	case rule == "keep":
+		return value
 	case rule == "null":
 		return nil
 	case strings.HasPrefix(rule, "fixed:"):

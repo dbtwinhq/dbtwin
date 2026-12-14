@@ -9,6 +9,9 @@
 #      dataset (data files, redo and undo logs, binlog) is searched for it
 #   3. a mask rule that makes two rows the same (error 1062) fails the refresh
 #      with a clear message, and main is rolled back exactly as it was
+#   4. with strict_masking, a column that looks private (phone) but has no
+#      mask rule stops the refresh before anything changes; a column with the
+#      rule "keep" (products.name) is copied as it is and not reported
 #
 # Run as root on the dbtwin server, from the repository:
 #   sudo scripts/test-stream-refresh.sh
@@ -136,6 +139,8 @@ CREATE TABLE orders (
 );
 CREATE TABLE audit (msg VARCHAR(100));
 CREATE TABLE big (id INT PRIMARY KEY, email VARCHAR(100));
+CREATE TABLE products (id INT PRIMARY KEY, name VARCHAR(50));
+INSERT INTO products VALUES (1, 'Blue T-shirt');
 INSERT INTO customers (email, name, phone, profile, avatar, note, joined) VALUES
  ('real.person.$TOKEN@gmail.com', 'Real Person $TOKEN', '+880171$TOKEN',
   JSON_OBJECT('phone', '+880171$TOKEN', 'vip', true), CONCAT(X'0001', '$TOKEN', X'FF'),
@@ -157,7 +162,9 @@ pass "fake production has private values containing $TOKEN"
 
 # the test config: only source and mask settings, main stays the default
 # (or DBTWIN_MAIN_*). Mode 0600: it holds passwords.
-write_config() { # email rule
+write_config() { # email rule, [phone rule or "-" for none], [strict_masking]
+	local phone=""
+	[ "${2:-hash}" = "-" ] || phone=", \"phone\": \"${2:-hash}\""
 	(umask 077; cat >"$WORK/config.json" <<JSON
 {
   "source_host": "127.0.0.1",
@@ -168,9 +175,11 @@ write_config() { # email rule
   "source_mode": "stream",
   "batch_size": 1000,
   "mask_secret": "$SECRET",
+  "strict_masking": ${3:-false},
   "mask": {
-    "$TEST_DB.customers": { "email": "$1", "name": "hash", "phone": "hash", "profile": "null", "avatar": "null" },
-    "$TEST_DB.big": { "email": "email" }
+    "$TEST_DB.customers": { "email": "$1", "name": "hash"$phone, "profile": "null", "avatar": "null" },
+    "$TEST_DB.big": { "email": "email" },
+    "$TEST_DB.products": { "name": "keep" }
   }
 }
 JSON
@@ -183,11 +192,12 @@ step "test 1: refresh"
 write_config email
 CREATED_DB=yes # from here on, cleanup drops it
 refresh | tee "$WORK/refresh1.log"
+! grep -q "look private" "$WORK/refresh1.log" || fail "refresh warned about columns that all have a rule"
 grep -q "copied $TEST_DB.big: 3500 rows" "$WORK/refresh1.log" || fail "refresh did not copy big"
 pass "refresh finished"
 
 step "test 1: the copy is right"
-for t in customers orders audit big; do
+for t in customers orders audit big products; do
 	p=$(prod_sql -e "SELECT COUNT(*) FROM $TEST_DB.$t")
 	m=$(main_sql "SELECT COUNT(*) FROM $TEST_DB.$t")
 	[ "$p" = "$m" ] || fail "$t has $p rows in production but $m in main"
@@ -209,6 +219,7 @@ m=$(main_sql "SELECT $cols FROM $TEST_DB.customers ORDER BY id" | md5sum)
 p=$(prod_sql -e "SELECT * FROM $TEST_DB.orders ORDER BY id" | md5sum)
 m=$(main_sql "SELECT * FROM $TEST_DB.orders ORDER BY id" | md5sum)
 [ "$p" = "$m" ] || fail "orders differ"
+[ "$(main_sql "SELECT name FROM $TEST_DB.products")" = "Blue T-shirt" ] || fail "products.name (keep) was changed"
 pass "unmasked columns are equal (text with quotes and emoji, '' vs NULL, zero date, decimals)"
 
 [ "$(main_sql "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = '$TEST_DB'")" = 1 ] \
@@ -264,6 +275,23 @@ main_state >"$WORK/after"
 diff "$WORK/before" "$WORK/after" >/dev/null || fail "main is not the same as before the failed refresh"
 ! zfs list "$MAIN_DATASET@before-refresh" >/dev/null 2>&1 || fail "the backup snapshot was left behind"
 pass "main is exactly as before (same databases, same checksums), backup snapshot removed"
+
+# TEST 4: strict_masking stops a refresh when a private-looking column has no rule
+step "test 4: strict_masking, phone has no rule"
+write_config email - true
+main_state >"$WORK/before"
+if refresh >"$WORK/refresh4.log" 2>&1; then
+	fail "refresh succeeded, but phone has no mask rule and strict_masking is on"
+fi
+grep -q "strict_masking is on and 1 columns look private" "$WORK/refresh4.log" \
+	&& grep -q "^  $TEST_DB.customers.phone$" "$WORK/refresh4.log" \
+	|| { cat "$WORK/refresh4.log" >&2; fail "no clear message naming customers.phone"; }
+! grep -q "products.name" "$WORK/refresh4.log" || fail "products.name has the rule keep but was reported"
+pass "refresh refused, naming only customers.phone (products.name is keep)"
+main_state >"$WORK/after"
+diff "$WORK/before" "$WORK/after" >/dev/null || fail "main changed, but the refresh was refused"
+! zfs list "$MAIN_DATASET@before-refresh" >/dev/null 2>&1 || fail "a backup snapshot was made"
+pass "main is unchanged, and no backup snapshot was even made"
 
 echo
 echo "ALL TESTS PASSED"

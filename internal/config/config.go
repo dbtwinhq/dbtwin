@@ -58,6 +58,9 @@ type Config struct {
 	// no rules means no masking.
 	MaskSecret string                       `json:"mask_secret"`    // key for the hash and email rules, never printed
 	Mask       map[string]map[string]string `json:"mask,omitempty"` // "db.table" -> column -> rule
+	// stop refresh when a column looks private (email, phone...) but has
+	// no mask rule. Off: refresh only warns about such columns.
+	StrictMasking bool `json:"strict_masking"`
 
 	// the HTTP API ("dbtwin serve").
 	// the token may be empty; only "serve" needs it, and refuses to start without it.
