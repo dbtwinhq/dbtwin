@@ -132,6 +132,11 @@ create)
 		*) fail "if-exists must be reset or fail, not \"$if_exists\"" ;;
 		esac
 	fi
+	# the server is full: retrying won't help, a person must free a slot
+	if [ "$code" = branch_limit ]; then
+		message=$(jq -r '.error.message // empty' <<<"$body" 2>/dev/null || true)
+		fail "can't create branch $branch: the dbtwin server is full. ${message:-Delete a branch or raise max_branches in the config.}"
+	fi
 	if [ "$status" != 201 ] && [ "$status" != 200 ]; then
 		api_failed "create $branch"
 	fi

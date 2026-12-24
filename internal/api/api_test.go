@@ -319,6 +319,7 @@ func TestErrorCodes(t *testing.T) {
 		{wrap(branch.ErrMainProtected), 400, "main_protected"},
 		{wrap(branch.ErrNotFound), 404, "not_found"},
 		{wrap(branch.ErrAlreadyExists), 409, "already_exists"},
+		{wrap(branch.ErrBranchLimit), 409, "branch_limit"},
 		{wrap(lock.ErrBusy), 409, "busy"},
 		{wrap(check.ErrNotReady), 503, "not_ready"},
 		{errors.New("zfs exploded"), 500, "internal"},

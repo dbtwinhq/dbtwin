@@ -36,6 +36,9 @@ type Config struct {
 	BranchPortRange  string `json:"branch_port_range"`  // e.g. 40000-40100, so a firewall can open only these; empty = any free port
 	BranchMemory     string `json:"branch_memory"`      // memory limit for each branch container, e.g. 512m
 	BranchBufferPool string `json:"branch_buffer_pool"` // InnoDB buffer pool size for each branch, e.g. 128M
+	// most branches create may make, so nobody fills the server by mistake.
+	// main doesn't count. 0 means no limit.
+	MaxBranches int `json:"max_branches"`
 
 	// the source MySQL server that dbtwin copies from.
 	// these may be empty; only "connect" (and later "refresh") needs them.
@@ -84,6 +87,7 @@ func defaultConfig() Config {
 		BindAddress:      "127.0.0.1",
 		BranchMemory:     "512m",
 		BranchBufferPool: "128M",
+		MaxBranches:      20,
 		SourcePort:       "3306",
 		SourceMode:       "stream",
 		SourceTLS:        "preferred",
@@ -194,6 +198,9 @@ func (c Config) check() error {
 	case "preferred", "true", "skip-verify", "false":
 	default:
 		return fmt.Errorf(`config setting "source_tls" is %q: use "preferred", "true", "skip-verify" or "false"`, c.SourceTLS)
+	}
+	if c.MaxBranches < 0 {
+		return fmt.Errorf(`config setting "max_branches" is %d: use 0 (no limit) or more`, c.MaxBranches)
 	}
 	if c.BatchSize < 1 || c.BatchSize > 10000 {
 		return fmt.Errorf(`config setting "batch_size" is %d: use a number from 1 to 10000`, c.BatchSize)

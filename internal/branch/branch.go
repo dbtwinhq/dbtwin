@@ -126,15 +126,58 @@ func checkBranchFree(branch, snap, clone, container string) error {
 	return nil
 }
 
+// checkLimit stops if max_branches branches already exist.
+// max_branches 0 means no limit, so it then doesn't even ask zfs.
+func checkLimit(cfg config.Config) error {
+	if cfg.MaxBranches == 0 {
+		return nil
+	}
+	datasets, err := zfs.List(cfg.Pool)
+	if err != nil {
+		return err
+	}
+	return overLimit(cfg, datasets)
+}
+
+// overLimit says if one more branch would go over max_branches,
+// given the pool's datasets. Kept apart from zfs so tests can call it.
+func overLimit(cfg config.Config, datasets []zfs.Dataset) error {
+	count := countBranches(cfg, datasets)
+	if cfg.MaxBranches > 0 && count >= cfg.MaxBranches {
+		return branchLimit(count, cfg.MaxBranches)
+	}
+	return nil
+}
+
+// countBranches counts the branch datasets, never main.
+func countBranches(cfg config.Config, datasets []zfs.Dataset) int {
+	count := 0
+	for _, d := range datasets {
+		if isBranch(cfg, d.Name) {
+			count++
+		}
+	}
+	return count
+}
+
+// isBranch says if a dataset is a branch, e.g. tank/mysql-pr-1.
+// main (tank/mysql-main) also starts with branch_prefix, so it is left out.
+func isBranch(cfg config.Config, dataset string) bool {
+	return strings.HasPrefix(dataset, cfg.BranchPrefix) && dataset != cfg.MainDataset
+}
+
 // Create makes a new branch on any free port.
+// It fails with ErrBranchLimit if max_branches branches already exist.
 func Create(cfg config.Config, branch string) (Info, error) {
-	return create(cfg, branch, 0)
+	return create(cfg, branch, 0, true)
 }
 
 // create makes a new branch:
 // snapshot main -> clone -> delete auto.cnf -> start MySQL
 // port is the host port for the branch's MySQL; 0 means pick a free one.
-func create(cfg config.Config, branch string, port int) (info Info, err error) {
+// limit says whether to check max_branches. Reset passes false: it has
+// just deleted the branch, and must be able to make it again.
+func create(cfg config.Config, branch string, port int, limit bool) (info Info, err error) {
 	snap := cfg.MainDataset + "@" + branch    // e.g. tank/mysql-main@pr-1
 	clone := cfg.BranchPrefix + branch        // e.g. tank/mysql-pr-1
 	container := cfg.ContainerPrefix + branch // e.g. mysql-pr-1
@@ -148,6 +191,14 @@ func create(cfg config.Config, branch string, port int) (info Info, err error) {
 	}
 	if err := checkBranchFree(branch, snap, clone, container); err != nil {
 		return Info{}, err
+	}
+	// still before anything is made, so a full server leaves nothing behind.
+	// the caller holds the dbtwin lock, so no other create can run between
+	// this count and the new branch.
+	if limit {
+		if err := checkLimit(cfg); err != nil {
+			return Info{}, err
+		}
 	}
 
 	// main's root password: the branch gets it too, so dbtwin can log in
@@ -330,7 +381,7 @@ func List(cfg config.Config) ([]Info, error) {
 
 	for _, d := range datasets {
 		// keep only branch datasets, skip main and others
-		if !strings.HasPrefix(d.Name, cfg.BranchPrefix) || d.Name == cfg.MainDataset {
+		if !isBranch(cfg, d.Name) {
 			continue
 		}
 		branch := strings.TrimPrefix(d.Name, cfg.BranchPrefix) // "pr-1"
@@ -397,7 +448,7 @@ func Reset(cfg config.Config, branchName string) (Info, error) {
 	}
 
 	// step 3: make it again from main, on the same port
-	info, err := create(cfg, branchName, port)
+	info, err := create(cfg, branchName, port, false)
 	if err != nil {
 		// %w keeps the error kind, so the API still sees what went wrong
 		return Info{}, fmt.Errorf("%w\nbranch %s was deleted but could not be made again. Run: dbtwin create %s", err, branchName, branchName)

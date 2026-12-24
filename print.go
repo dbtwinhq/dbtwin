@@ -20,13 +20,17 @@ func printReady(b branch.Info) {
 	fmt.Printf("  connect:  mysql -h %s -P %d -u %s -p --ssl-mode=REQUIRED\n", b.Host, b.Port, b.User)
 }
 
-// printList prints main and every branch with its disk usage, port and data date.
-func printList(infos []branch.Info) {
+// printList prints main and every branch with its disk usage, port and data date,
+// then how many branches there are out of limit (0 = no limit).
+func printList(infos []branch.Info, limit int) {
 	fmt.Printf("%-12s %-8s %-16s %s\n", "BRANCH", "USED", "PORT", "DATA FROM")
+	count := 0 // branches only: main never counts toward the limit
 	for _, b := range infos {
 		name := b.Name
 		if b.Main {
 			name = "(main)"
+		} else {
+			count++
 		}
 
 		// e.g. 127.0.0.1:41235, or "not running" if MySQL is stopped
@@ -35,6 +39,13 @@ func printList(infos []branch.Info) {
 			port = net.JoinHostPort(b.Host, strconv.Itoa(b.Port))
 		}
 		fmt.Printf("%-12s %-8s %-16s %s\n", name, b.Used, port, formatDataDate(b.DataFrom))
+	}
+
+	// e.g. "3 of 20 branches", or "3 branches (no limit)"
+	if limit > 0 {
+		fmt.Printf("\n%d of %d branches\n", count, limit)
+	} else {
+		fmt.Printf("\n%d branches (no limit)\n", count)
 	}
 }
 

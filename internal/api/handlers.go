@@ -136,6 +136,9 @@ func failed(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, branch.ErrAlreadyExists):
 		writeError(w, http.StatusConflict, "already_exists", err.Error())
+	case errors.Is(err, branch.ErrBranchLimit):
+		// no Retry-After: waiting won't help, someone must delete a branch
+		writeError(w, http.StatusConflict, "branch_limit", err.Error())
 	case errors.Is(err, lock.ErrBusy):
 		// tells the client how many seconds to wait before trying again
 		w.Header().Set("Retry-After", "10")

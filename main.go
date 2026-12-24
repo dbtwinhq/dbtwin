@@ -101,7 +101,7 @@ func main() {
 	case "list":
 		var infos []branch.Info
 		if infos, err = branch.List(cfg); err == nil {
-			printList(infos)
+			printList(infos, cfg.MaxBranches)
 		}
 	case "config":
 		err = config.Print(cfg, fileUsed)
