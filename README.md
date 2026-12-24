@@ -115,6 +115,7 @@ Settings are loaded in this order (later wins):
 | `branch_port_range`  | (none)            | `DBTWIN_BRANCH_PORT_RANGE`  |
 | `branch_memory`      | `512m`            | `DBTWIN_BRANCH_MEMORY`      |
 | `branch_buffer_pool` | `128M`            | `DBTWIN_BRANCH_BUFFER_POOL` |
+| `max_branches`       | `20`              | (config file only)          |
 | `source_host`        | (none)            | `DBTWIN_SOURCE_HOST`        |
 | `source_port`        | `3306`            | `DBTWIN_SOURCE_PORT`        |
 | `source_user`        | (none)            | `DBTWIN_SOURCE_USER`        |
@@ -144,6 +145,8 @@ Example `/etc/dbtwin/config.json`:
 `bind_address`, `public_host` and `branch_port_range` decide who can reach branches (see [Reach branches from outside](#reach-branches-from-outside)).
 
 `branch_memory` is the Docker memory limit for each branch container (`docker run --memory`). `branch_buffer_pool` is the InnoDB buffer pool size for each branch; keep it well below `branch_memory`. Branch containers also run with the performance schema off to save RAM. These limits apply only to branches, not to your main MySQL container.
+
+`max_branches` is the most branches `create` will make, so nobody (a person, CI or a script) fills the server by mistake. Main doesn't count. `0` means no limit; a negative number is an error. See [Branch limit](#branch-limit).
 
 The `source_*` settings describe the MySQL server that dbtwin copies from. They may stay empty until you use it. The easiest way to set them is `dbtwin connect` (see [Connect your database](#connect-your-database)). `source_databases` is a comma-separated list, e.g. `"shop,blog"`. `dbtwin config` shows `source_password` as `***`.
 
@@ -427,11 +430,15 @@ BRANCH       USED     PORT             DATA FROM
 (main)       10.9M    127.0.0.1:3306   2026-11-24 02:43
 pr-42        1.2M     127.0.0.1:41235  2026-11-24 02:43
 pr-43        840K     127.0.0.1:38017  2026-11-20 03:00
+
+2 of 20 branches
 ```
 
 `USED` for a branch is only the data that changed compared to main.
 
 `DATA FROM` is when the data was copied from the source by `dbtwin refresh`. A branch keeps the date main had when the branch was created, so later refreshes don't change it. `unknown` means it was never refreshed.
+
+The last line counts the branches (not main) against `max_branches`. With `max_branches` set to `0` it says e.g. `2 branches (no limit)`.
 
 ### Delete a branch
 
@@ -466,6 +473,22 @@ branch pr-42 is ready
 - The branch gets main's data as it is now. To get the newest data from the source, run `dbtwin refresh` first.
 - If another program took the branch's port in the meantime, reset picks a new port and prints a warning.
 - If the branch can't be made again, the old one is already deleted. Run `dbtwin create <name>` to make it again.
+
+### Branch limit
+
+`create` refuses to make more than `max_branches` branches (default `20`; main doesn't count):
+
+```console
+$ sudo dbtwin create pr-44
+branch limit reached (20 of 20). Delete a branch with `dbtwin delete <name>` or raise max_branches in the config.
+```
+
+- It stops before anything is made, so nothing is left behind, and exits with status 1.
+- An existing name still gets "already exists" first, and a bad name gets "invalid branch name".
+- Two creates at the same time can't both pass the limit: the count runs inside dbtwin's lock.
+- `reset` and `delete` are not limited. Reset deletes the branch before making it again, so it never needs a new place.
+- Set `"max_branches": 0` for no limit.
+- ⚠️ **Upgrading:** a server that already has more than 20 branches can't create new ones until you delete some or raise `max_branches`. Existing branches keep working.
 
 ## HTTP API
 
@@ -593,6 +616,7 @@ Errors look like this:
 | `401`  | `unauthorized`   | Missing or wrong token                                                   |
 | `404`  | `not_found`      | No such branch, or no such route                                         |
 | `409`  | `already_exists` | A branch with this name already exists                                   |
+| `409`  | `branch_limit`   | `max_branches` branches already exist. Delete one or raise the limit; waiting won't help |
 | `409`  | `busy`           | Another create, reset, delete or refresh is running. Try again after `Retry-After` seconds |
 | `503`  | `not_ready`      | ZFS, Docker or main is not available on the server                       |
 | `500`  | `internal`       | Something else failed; the server log has the details                   |
@@ -618,6 +642,12 @@ The refresh test runs a real `dbtwin refresh` in `stream` mode from a fake produ
 
 ```bash
 sudo scripts/test-stream-refresh.sh
+```
+
+The branch limit test runs the real `dbtwin create` at the limit. It checks the message and exit status, that a refused create leaves no snapshot, clone or container, and that an existing name still gets "already exists". It only makes the branch `dbtwin_test_exists`, deletes it at the end, and never changes main:
+
+```bash
+sudo scripts/test-max-branches.sh
 ```
 
 ## CI
@@ -651,6 +681,7 @@ After `create`, the step's outputs `host`, `port`, `user` and `password`, and th
 - The password is hidden in the logs (`***`) and never put in the comment.
 - The pull request gets one comment that is updated on every push, not a new one each time. It says whether the migrations passed.
 - If dbtwin is busy with another branch, the action waits and tries again (up to about 10 minutes).
+- If the server is full ([`max_branches`](#branch-limit) reached), the step fails at once with a clear message. A branch that already exists is still reset.
 - `delete` succeeds if the branch is already gone.
 - Pull requests from forks don't get your secrets, so the action can't run for them.
 

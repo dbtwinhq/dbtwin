@@ -12,6 +12,7 @@ var (
 	ErrMainProtected = errors.New("branch would use the main dataset")
 	ErrNotFound      = errors.New("branch not found")
 	ErrAlreadyExists = errors.New("branch already exists")
+	ErrBranchLimit   = errors.New("branch limit reached")
 )
 
 // kindError keeps the message we always printed, and also says what kind
@@ -33,4 +34,10 @@ func newError(kind error, format string, args ...any) error {
 // notFound is the error for a branch that doesn't exist.
 func notFound(branch string) error {
 	return newError(ErrNotFound, "branch %s not found (see \"dbtwin list\")", branch)
+}
+
+// branchLimit is the error for a create that would go over max_branches.
+// count is how many branches exist now, limit is max_branches.
+func branchLimit(count, limit int) error {
+	return newError(ErrBranchLimit, "branch limit reached (%d of %d). Delete a branch with `dbtwin delete <name>` or raise max_branches in the config.", count, limit)
 }
